@@ -1,0 +1,19 @@
+#!/bin/sh
+# 首次安装/升级后初始化 adbkit 环境
+mkdir -p /etc/adb-task
+mkdir -p /www/adbkit
+mkdir -p /www/adbkit/downloads
+chmod +x /etc/hotplug.d/usb/30-adb-runner 2>/dev/null
+# 确保默认配置存在（覆盖首个安装）
+[ -f /etc/config/adbkit ] || cat > /etc/config/adbkit <<'EOF'
+
+config adbkit 'usbnet'
+	option enabled '1'
+	option auto_dhcp '1'
+
+config adbkit 'runner'
+	option phone_script '/sdcard/adb-task.sh'
+	option wait_auth '90'
+	option auto_run '1'
+EOF
+exit 0

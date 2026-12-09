@@ -1,0 +1,78 @@
+#!/bin/sh
+# 手机插入 USB 后：
+#  1) 若开启 USB 网络共享(RNDIS)，自动给 usb0 起 DHCP 拿 IP —— 即插即用上网
+#  2) 等 adb 授权后执行手机侧脚本，结果回传路由器
+# 放到 /etc/hotplug.d/usb/30-adb-runner
+# 授权是安全边界：未授权不执行任何 adb 控制指令。
+
+[ "$ACTION" = "add" ] || return 0
+
+# 读取 UCI 配置（缺省值）
+uci_get() { uci -q get "adbkit.$1.$2" 2>/dev/null; }
+WAIT_AUTH=$(uci_get runner wait_auth); WAIT_AUTH=${WAIT_AUTH:-90}
+PHONE_SCRIPT=$(uci_get runner phone_script); PHONE_SCRIPT=${PHONE_SCRIPT:-/sdcard/adb-task.sh}
+AUTO_RUN=$(uci_get runner auto_run); AUTO_RUN=${AUTO_RUN:-1}
+USBNET_ENABLED=$(uci_get usbnet enabled); USBNET_ENABLED=${USBNET_ENABLED:-1}
+AUTO_DHCP=$(uci_get usbnet auto_dhcp); AUTO_DHCP=${AUTO_DHCP:-1}
+
+LOCK=/tmp/adb-runner.lock
+[ -f "$LOCK" ] && return 0
+
+TASK_DIR=/etc/adb-task
+RESULT_LOCAL=$TASK_DIR/result.txt
+mkdir -p "$TASK_DIR"
+
+(
+    echo $$ > "$LOCK"
+    trap 'rm -f "$LOCK"' EXIT
+    logger -t adb-runner "USB add: PRODUCT=$PRODUCT DEVNAME=$DEVNAME"
+
+    # ---- 1) USB 网络共享：给新出现的 usbN 网卡起 DHCP ----
+    if [ "$USBNET_ENABLED" = "1" ] && [ "$AUTO_DHCP" = "1" ]; then
+        for iface in $(ls /sys/class/net 2>/dev/null | grep -E '^usb[0-9]+$'); do
+            ip=$(ip -4 addr show dev "$iface" 2>/dev/null | awk '/inet /{print $2}')
+            if [ -z "$ip" ]; then
+                ifconfig "$iface" up 2>/dev/null
+                udhcpc -i "$iface" -n -q -s /usr/share/udhcpc/default.script >/dev/null 2>&1 &
+                logger -t adb-runner "已为 $iface 启动 DHCP 客户端 (USB网络共享)"
+            fi
+        done
+    fi
+
+    # ---- 2) adb 授权等待 + 执行任务脚本 ----
+    [ "$AUTO_RUN" = "1" ] || exit 0
+    i=0; DEV=""
+    while [ $i -lt $WAIT_AUTH ]; do
+        DEV=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1; exit}')
+        [ -n "$DEV" ] && break
+        UNAUTH=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="unauthorized" {print $1; exit}')
+        if [ -n "$UNAUTH" ] && [ $i -eq 0 ]; then
+            logger -t adb-runner "设备未授权，请在手机点'允许 USB 调试'"
+        fi
+        sleep 1
+        i=$((i+1))
+    done
+
+    if [ -z "$DEV" ]; then
+        logger -t adb-runner "等待授权超时(${WAIT_AUTH}s)"
+        echo "ERROR: device not authorized within ${WAIT_AUTH}s" > "$RESULT_LOCAL"
+        exit 1
+    fi
+    echo "$DEV" > "$TASK_DIR/serial"
+    logger -t adb-runner "设备已授权: $DEV"
+
+    if ! adb -s "$DEV" shell "test -f \"$PHONE_SCRIPT\"" 2>/dev/null; then
+        logger -t adb-runner "手机脚本不存在，自动推送示例脚本: $PHONE_SCRIPT"
+        adb -s "$DEV" push /etc/adbkit/adb-task.sh "$PHONE_SCRIPT" 2>&1 | logger -t adb-runner
+        if ! adb -s "$DEV" shell "test -f \"$PHONE_SCRIPT\"" 2>/dev/null; then
+            logger -t adb-runner "示例脚本推送失败"
+            echo "ERROR: phone script not found and push failed: $PHONE_SCRIPT" > "$RESULT_LOCAL"
+            exit 1
+        fi
+    fi
+
+    RESULT=$(adb -s "$DEV" shell "sh $PHONE_SCRIPT" 2>&1)
+    RC=$?
+    echo "$RESULT" > "$RESULT_LOCAL"
+    logger -t adb-runner "任务完成 rc=$RC，结果写入 $RESULT_LOCAL"
+) &

@@ -1,0 +1,62 @@
+name: Build luci-app-adbkit (multi-arch)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64_cortex-a53
+            target: armsr/armv8
+          - arch: arm_cortex-a7_neon-vfpv4
+            target: ipq40xx/generic
+          - arch: x86_64
+            target: x86/64
+          - arch: mipsel_24kc
+            target: ramips/mt7621
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git wget curl ccache libncurses5-dev \
+            zlib1g-dev gawk flex quilt unzip python3 xz-utils
+
+      - name: Cache SDK
+        uses: actions/cache@v4
+        with:
+          path: /tmp/adbkit-sdk-*
+          key: sdk-${{ matrix.arch }}-24.10
+
+      - name: Build for ${{ matrix.arch }}
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/build-for-arch.sh ${{ matrix.arch }} 24.10
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: adbkit-${{ matrix.arch }}
+          path: output/${{ matrix.arch }}/*.ipk
+
+  plugin-all:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package all-arch plugin
+        run: |
+          mkdir -p dist
+          # 插件本体纯 Lua，直接归档源码目录即是可用的 feed 包
+          tar czf dist/luci-app-adbkit-2.0.0-source.tar.gz \
+            Makefile luasrc root README.md CHANGELOG.md docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adbkit-plugin-all
+          path: dist/*.tar.gz
