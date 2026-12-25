@@ -1,4 +1,4 @@
-name: Build luci-app-adbkit (.apk)
+name: Build luci-app-adbkit (.apk for 25.12)
 
 on:
   workflow_dispatch:
@@ -9,9 +9,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build LuCI Package
+      - name: Build LuCI Package (.apk)
         uses: stevenjoezhang/build-luci-app@v1
         with:
-          package: luci-app-adbkit          # 你的包名
-          apk-sdk-version: stable           # 或指定精确版本，如 25.12.2
-          # 可选：如果你需要明确指定 SDK URL，可以查阅该 Action 的文档
+          package: luci-app-adbkit
+          apk-sdk-version: 25.12.2   # 或 stable，自动拉取最新 APK 版 SDK
