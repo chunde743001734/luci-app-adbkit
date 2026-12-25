@@ -1,47 +1,17 @@
-name: Build luci-app-adbkit (.apk for 25.12)
+name: Build luci-app-adbkit (.apk)
 
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git wget curl ccache \
-            libncurses5-dev zlib1g-dev gawk flex quilt unzip python3 xz-utils zstd
-
-      - name: Download ImmortalWrt 25.12.2 SDK (x86_64)
-        run: |
-          # 先确认实际文件名，见下方说明
-          wget -q https://downloads.immortalwrt.org/releases/25.12.2/targets/x86/64/immortalwrt-sdk-25.12.2-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
-          tar --use-compress-program=unzstd -xf immortalwrt-sdk-*.tar.zst
-          mv immortalwrt-sdk-* sdk
-
-      - name: Copy package into SDK
-        run: |
-          rm -rf sdk/package/luci-app-adbkit
-          cp -r . sdk/package/luci-app-adbkit
-          rm -rf sdk/package/luci-app-adbkit/.git
-
-      - name: Update feeds
-        run: |
-          cd sdk
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
-
-      - name: Configure and compile
-        run: |
-          cd sdk
-          make defconfig
-          make package/luci-app-adbkit/compile V=s
-
-      - name: Upload .apk
-        uses: actions/upload-artifact@v4
+      - name: Build LuCI Package
+        uses: stevenjoezhang/build-luci-app@v1
         with:
-          name: luci-app-adbkit-apk
-          path: sdk/bin/packages/**/luci-app-adbkit*.apk
+          package: luci-app-adbkit          # 你的包名
+          apk-sdk-version: stable           # 或指定精确版本，如 25.12.2
+          # 可选：如果你需要明确指定 SDK URL，可以查阅该 Action 的文档
